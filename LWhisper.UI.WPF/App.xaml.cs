@@ -35,7 +35,8 @@ namespace LWhisper.UI.WPF
         private RecognizedTextPublication? _publication;
         private readonly LocalDictationReview _dictationReview = new();
         private readonly CancellationTokenSource _reviewLifetime = new();
-        private bool CanReviewDictation => _speechRecognizer is LWhisper.SpeechEngine.WhisperSpeechRecognizer { IsUsingGpu: true }
+        private bool CanReviewDictation => _settings.DictationReviewEnabled
+            && _speechRecognizer is LWhisper.SpeechEngine.WhisperSpeechRecognizer { IsUsingGpu: true }
             && _settings.UseGpu && !_effectiveForceCpu && string.Equals(_settings.RecognitionLanguage, "ru", StringComparison.OrdinalIgnoreCase)
             && _dictationReview.IsAvailable;
         private void OnDictionarySaved(DictionarySnapshot snapshot) => _dictionary = new(snapshot.Rules);

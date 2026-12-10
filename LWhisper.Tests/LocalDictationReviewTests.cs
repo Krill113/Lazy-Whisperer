@@ -7,6 +7,16 @@ namespace LWhisper.Tests;
 public class LocalDictationReviewTests
 {
     [Fact]
+    public void ReviewIsOptInForLegacySettingsAndChoicePersists()
+    {
+        var settings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!;
+        Assert.False(settings.DictationReviewEnabled);
+        settings.DictationReviewEnabled = true;
+        var json = System.Text.Json.JsonSerializer.Serialize(settings);
+        Assert.True(System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!.DictationReviewEnabled);
+    }
+
+    [Fact]
     public async Task RealAudioSmokeWhenExplicitlyEnabled()
     {
         var path = Environment.GetEnvironmentVariable("LWHISPER_REVIEW_SMOKE_WAV");

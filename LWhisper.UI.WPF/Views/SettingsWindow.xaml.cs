@@ -292,6 +292,7 @@ namespace LWhisper.UI.WPF.Views
             HotkeyTextBox.Text = Settings.HotkeyBinding ?? "Ctrl+Shift+Space";
             AutoInsertDelayTextBox.Text = Settings.AutoInsertDelaySeconds.ToString();
             AutoInsertEnabledCheckBox.IsChecked = Settings.AutoInsertEnabled;
+            DictationReviewCheckBox.IsChecked = Settings.DictationReviewEnabled;
             AutoUpdateCheckBox.IsChecked = Settings.AutoUpdateCheckEnabled;
 
             if (UpdateService.IsDevBuild)
@@ -646,6 +647,7 @@ namespace LWhisper.UI.WPF.Views
             }
 
             Settings.AutoInsertEnabled = AutoInsertEnabledCheckBox.IsChecked == true;
+            Settings.DictationReviewEnabled = DictationReviewCheckBox.IsChecked == true;
             Settings.AutoUpdateCheckEnabled = AutoUpdateCheckBox.IsChecked == true;
 
             Settings.SelectedAudioDevice = AudioDeviceComboBox.SelectedItem as string;

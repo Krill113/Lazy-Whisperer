@@ -31,6 +31,9 @@ namespace LWhisper.Core.Models
         /// </summary>
         public bool AutoInsertEnabled { get; set; } = true;
 
+        /// <summary>Перепроверять диктовку перед вставкой, если доступны локальные модели.</summary>
+        public bool DictationReviewEnabled { get; set; }
+
         /// <summary>
         /// ID выбранного устройства записи
         /// </summary>
