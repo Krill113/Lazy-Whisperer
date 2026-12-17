@@ -33,12 +33,6 @@ namespace LWhisper.UI.WPF
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LWhisper", "replacement-dictionary.json"));
         private LWhisper.Core.Text.ReplacementDictionary _dictionary = new(Array.Empty<ReplacementRule>());
         private RecognizedTextPublication? _publication;
-        private readonly LocalDictationReview _dictationReview = new();
-        private readonly CancellationTokenSource _reviewLifetime = new();
-        private bool CanReviewDictation => _settings.DictationReviewEnabled
-            && _speechRecognizer is LWhisper.SpeechEngine.WhisperSpeechRecognizer { IsUsingGpu: true }
-            && _settings.UseGpu && !_effectiveForceCpu && string.Equals(_settings.RecognitionLanguage, "ru", StringComparison.OrdinalIgnoreCase)
-            && _dictationReview.IsAvailable;
         private void OnDictionarySaved(DictionarySnapshot snapshot) => _dictionary = new(snapshot.Rules);
 
         private string _lastRecognizedText = string.Empty; // Для кнопки показа текста
@@ -192,7 +186,6 @@ namespace LWhisper.UI.WPF
                 StartBackgroundUpdateCheck();
 
                 Log.Information("Приложение инициализировано");
-                Log.Information("[Review] Перепроверка русской диктовки доступна: {Available}", CanReviewDictation);
             }
             catch (Exception ex)
             {
@@ -558,6 +551,7 @@ namespace LWhisper.UI.WPF
                         await _recognitionManager.ProcessSegmentAsync(audioData);
                     };
                     
+                    streamingRecorder.BlockReady += _recognitionManager.ProcessBlock;
                     var presentationManager = _recognitionManager;
                     presentationManager.FullTextUpdated += _ =>
                     {
@@ -603,30 +597,6 @@ namespace LWhisper.UI.WPF
             }
         }
         
-        private async Task PublishFinalWithReviewAsync(AudioData? audio, string baseline)
-        {
-            var publication = _publication;
-            if (publication == null || _reviewLifetime.IsCancellationRequested) return;
-            var text = baseline;
-            if (audio?.RawData is { Length: > 0 and <= 3840000 } && CanReviewDictation && publication.CanPresent)
-            {
-                var clock = System.Diagnostics.Stopwatch.StartNew();
-                try
-                {
-                    text = await _dictationReview.ReviewAsync(audio, baseline, _reviewLifetime.Token);
-                    if (string.IsNullOrWhiteSpace(text)) text = baseline;
-                    Log.Information("[Review] Финал: изменён={Changed}, ожидание={Elapsed}мс", text != baseline, clock.ElapsedMilliseconds);
-                }
-                catch (Exception ex) when (!_reviewLifetime.IsCancellationRequested)
-                {
-                    Log.Warning("[Review] Перепроверка недоступна ({Error}); сохранён исходный текст", ex.GetType().Name);
-                }
-                catch (OperationCanceledException) { return; }
-            }
-            if (!_reviewLifetime.IsCancellationRequested && ReferenceEquals(publication, _publication))
-                PublishRecognizedText(text, isFinal: true);
-        }
-
         private void PublishRecognizedText(string raw, bool isFinal)
         {
             if (_publication == null || string.IsNullOrWhiteSpace(raw)) return;
@@ -761,15 +731,14 @@ namespace LWhisper.UI.WPF
                 _hotkeyManager?.RegisterHotkey(_settings.HotkeyBinding ?? "Ctrl+Shift+Space", ToggleRecording);
             }
 
-            // Переинициализировать речевой движок
+            // Сначала остановить фоновые проходы, пока их фабрика Whisper ещё доступна.
+            CleanupAudioRecorder();
             if (_speechRecognizer is IDisposable disposable)
             {
                 disposable.Dispose();
             }
             InitializeSpeechRecognizer();
             
-            // Переинициализировать аудио рекордер (может измениться режим потоковой обработки)
-            CleanupAudioRecorder();
             InitializeAudioRecorder();
 
             // Применить настройки аудио устройства
@@ -914,8 +883,6 @@ namespace LWhisper.UI.WPF
                     ShowPreviewWindow("🎤 Запись... Говорите!", startTimer: false);
                 }
                 
-                if (_audioRecorder is StreamingAudioRecorder streaming)
-                    streaming.CaptureReviewAudio = CanReviewDictation;
                 _audioRecorder?.StartRecording();
                 Log.Debug("Запись начата (потоковый режим: {Streaming})", _useStreamingMode);
             }
@@ -968,17 +935,12 @@ namespace LWhisper.UI.WPF
                     Log.Debug("Остановка потоковой записи");
                     
                     // Остановить запись (последний сегмент будет отправлен через FinalSegmentReady)
-                    var recorder = _audioRecorder!;
-                    await recorder.StopRecordingAsync();
-                    var audioData = (recorder as StreamingAudioRecorder)?.TakeReviewAudio();
+                    await _audioRecorder!.StopRecordingAsync();
                     
                     // Дождаться завершения всех задач распознавания
                     if (_recognitionManager != null)
                     {
-                        await _recognitionManager.WaitAllAsync();
-                        
-                        // Получить полный собранный текст
-                        var fullText = _recognitionManager.GetFullText();
+                        var fullText = await _recognitionManager.GetFinalTextAsync();
                         
                         if (!string.IsNullOrWhiteSpace(fullText))
                         {
@@ -987,7 +949,7 @@ namespace LWhisper.UI.WPF
                                 fullText.Length, 
                                 fullText.Length > 100 ? fullText.Substring(0, 100) : fullText);
                             
-                            await PublishFinalWithReviewAsync(audioData, fullText);
+                            PublishRecognizedText(fullText, isFinal: true);
                         }
                         else
                         {
@@ -1000,7 +962,7 @@ namespace LWhisper.UI.WPF
                             string reason;
                             if (received == 0)
                             {
-                                reason = "Запись оказалась слишком короткой — говорите чуть дольше перед остановкой.";
+                                reason = "Речь не обнаружена или запись слишком короткая.";
                             }
                             else if (skippedSilent >= received)
                             {
@@ -1050,7 +1012,7 @@ namespace LWhisper.UI.WPF
 
                     if (result.Success && !string.IsNullOrEmpty(result.Text))
                     {
-                        await PublishFinalWithReviewAsync(audioData, result.Text);
+                        PublishRecognizedText(result.Text, isFinal: true);
                     }
                     else
                     {
@@ -1242,7 +1204,7 @@ namespace LWhisper.UI.WPF
 
         protected override void OnExit(ExitEventArgs e)
         {
-            _reviewLifetime.Cancel();
+            _publication = null;
             SaveWidgetPosition();
             _hotkeyManager?.UnregisterHotkey();
             _trayManager?.Dispose();

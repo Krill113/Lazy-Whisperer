@@ -331,6 +331,10 @@ namespace LWhisper.SpeechEngine
             }
         }
 
+        /// <summary>Повторный проход по группе фраз не является новым сегментом в аудиодампе.</summary>
+        public Task<RecognitionResult> RecognizeJointAsync(AudioData audioData, CancellationToken cancellationToken) =>
+            RecognizeStreamingCoreAsync(audioData, null, cancellationToken);
+
         /// <summary>
         /// Ядро streaming-распознавания. meta != null только при включённом дампе:
         /// метод заполняет в ней фактически применённые параметры движка.
@@ -492,16 +496,6 @@ namespace LWhisper.SpeechEngine
                 floats[i] = sample / 32768.0f;
             }
             return floats;
-        }
-
-        /// <summary>Создаёт независимый процессор полного сеанса для локальной перепроверки. Утилизировать до распознавателя.</summary>
-        public WhisperProcessor CreateFullSessionReviewProcessor()
-        {
-            if (!_isInitialized || _factory == null || !_isUsingGpu)
-                throw new InvalidOperationException("GPU recognizer is not initialized.");
-            var builder = _factory.CreateBuilder().WithLanguage("ru").WithNoContext().WithThreads(8);
-            ((BeamSearchSamplingStrategyBuilder)builder.WithBeamSearchSamplingStrategy()).WithBeamSize(5);
-            return builder.Build();
         }
 
         public void Dispose()

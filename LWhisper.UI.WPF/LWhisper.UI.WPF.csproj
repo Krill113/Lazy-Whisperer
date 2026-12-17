@@ -18,7 +18,10 @@
 
   <ItemGroup>
     <Resource Include="Resources\app_icon.ico" />
-    <None Update="local-dictation-parakeet.mjs" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- Silero VAD v6.2, 16 kHz, opset 15. Веса доступны без сети и внешних приложений. -->
+    <EmbeddedResource Include="Resources\silero_vad_16k_op15.onnx" LogicalName="silero_vad.onnx" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" GeneratePathProperty="true" />
+    <None Include="$(PkgMicrosoft_ML_OnnxRuntime)/ThirdPartyNotices.txt" Link="ONNX-THIRD-PARTY-NOTICES.txt" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
   <ItemGroup>
@@ -49,10 +52,13 @@
   <Target Name="PublishWhisperWin64Libraries" AfterTargets="Publish"
           Condition="'$(RuntimeIdentifier)' == 'win-x64' and '$(PublishSingleFile)' == 'true'">
     <ItemGroup>
+      <_Onnx Include="$(PkgMicrosoft_ML_OnnxRuntime)/runtimes/win-x64/native/onnxruntime.dll;$(PkgMicrosoft_ML_OnnxRuntime)/runtimes/win-x64/native/onnxruntime_providers_shared.dll" />
       <_WhisperCpu Include="$(PkgWhisper_net_Runtime)/build/win-x64/*.dll" />
       <_WhisperVulkan Include="$(PkgWhisper_net_Runtime_Vulkan)/build/win-x64/*.dll" />
     </ItemGroup>
     <Error Condition="'@(_WhisperCpu)' == '' or '@(_WhisperVulkan)' == ''" Text="Missing restored Whisper CPU or Vulkan libraries for win-x64." />
+    <!-- SDK может исключить нативные DLL из single-file без копирования рядом с exe. -->
+    <Copy SourceFiles="@(_Onnx)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_WhisperCpu)" DestinationFolder="$(PublishDir)/runtimes/win-x64" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(_WhisperVulkan)" DestinationFolder="$(PublishDir)/runtimes/vulkan/win-x64" SkipUnchangedFiles="true" />
   </Target>

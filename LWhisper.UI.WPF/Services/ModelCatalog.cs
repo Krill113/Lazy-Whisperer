@@ -53,7 +53,7 @@ namespace LWhisper.UI.WPF.Services
         /// <summary>
         /// Id модели по умолчанию
         /// </summary>
-        public const string DefaultModelId = "small";
+        public const string DefaultModelId = LWhisper.Core.Models.AppSettings.DefaultModelId;
 
         /// <summary>
         /// Список Id моделей, которые были удалены и требуют миграции

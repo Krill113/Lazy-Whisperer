@@ -8,7 +8,7 @@ namespace LWhisper.Core.Models
         /// <summary>
         /// Режим записи
         /// </summary>
-        public RecordingMode RecordingMode { get; set; } = RecordingMode.Toggle;
+        public RecordingMode RecordingMode { get; set; } = RecordingMode.Hotkey;
 
         /// <summary>Локальный архив диктовок в dev-сборке; null сохраняет режим запуска из окружения.</summary>
         public bool? SaveLocalDictations { get; set; }
@@ -24,15 +24,12 @@ namespace LWhisper.Core.Models
         /// <summary>
         /// Задержка перед автовставкой (секунды)
         /// </summary>
-        public int AutoInsertDelaySeconds { get; set; } = 2;
+        public double AutoInsertDelaySeconds { get; set; } = 0.5;
 
         /// <summary>
         /// Включить автоматическую вставку текста
         /// </summary>
         public bool AutoInsertEnabled { get; set; } = true;
-
-        /// <summary>Перепроверять диктовку перед вставкой, если доступны локальные модели.</summary>
-        public bool DictationReviewEnabled { get; set; }
 
         /// <summary>
         /// ID выбранного устройства записи
@@ -52,12 +49,15 @@ namespace LWhisper.Core.Models
         /// <summary>
         /// Язык распознавания (auto/ru/en)
         /// </summary>
-        public string RecognitionLanguage { get; set; } = "auto";
+        public string RecognitionLanguage { get; set; } = "ru";
 
         /// <summary>
         /// Размер модели Whisper
         /// </summary>
-        public string WhisperModelSize { get; set; } = "small";
+        public string WhisperModelSize { get; set; } = DefaultModelId;
+
+        /// <summary>Модель для новой установки и восстановления неизвестного идентификатора.</summary>
+        public const string DefaultModelId = "large-v3-turbo-q5_0";
 
         /// <summary>
         /// Выбор пользователя: разрешено ли распознавание на видеокарте (Vulkan). Только чекбокс в
@@ -76,7 +76,7 @@ namespace LWhisper.Core.Models
         /// <summary>
         /// Автоматически проверять обновления при запуске приложения
         /// </summary>
-        public bool AutoUpdateCheckEnabled { get; set; } = true;
+        public bool AutoUpdateCheckEnabled { get; set; } = false;
 
         /// <summary>
         /// Настройки потокового распознавания

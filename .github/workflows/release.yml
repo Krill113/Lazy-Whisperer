@@ -95,9 +95,11 @@ jobs:
           $required = @(
             "${{ env.OUTPUT_DIR }}/LWhisper.UI.WPF.exe",
             "${{ env.OUTPUT_DIR }}/WebRtcVad.dll",
+            "${{ env.OUTPUT_DIR }}/onnxruntime.dll",
+            "${{ env.OUTPUT_DIR }}/onnxruntime_providers_shared.dll",
+            "${{ env.OUTPUT_DIR }}/ONNX-THIRD-PARTY-NOTICES.txt",
             "${{ env.OUTPUT_DIR }}/wpfgfx_cor3.dll",
             "${{ env.OUTPUT_DIR }}/THIRD-PARTY-NOTICES.txt",
-            "${{ env.OUTPUT_DIR }}/local-dictation-parakeet.mjs",
             "${{ env.OUTPUT_DIR }}/runtimes/vulkan/win-x64/ggml-vulkan-whisper.dll"
           )
           foreach ($dir in 'runtimes/win-x64', 'runtimes/vulkan/win-x64') {

@@ -20,6 +20,8 @@ public static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        if (args is ["--review-turbo", var model])
+            return await LocalDictationReview.RunTurboWorkerAsync(model);
         if (args is ["shadow-repeat", ..]) return ShadowRepeat.Run(args);
         if (args is ["shadow-check-output", var destination])
             return ValidateShadowOutput(destination);

@@ -14,8 +14,6 @@ namespace LWhisper.UI.WPF.Services
     {
         private WaveInEvent? _waveIn;
         private MemoryStream? _currentSegmentBuffer;
-        internal bool CaptureReviewAudio { get; set; }
-        private ReviewAudioBuffer? _reviewAudio;
         private readonly int _sampleRate = 16000;
         private readonly int _channels = 1;
         private readonly int _bitsPerSample = 16;
@@ -51,6 +49,9 @@ namespace LWhisper.UI.WPF.Services
 
         // VAD компонент
         private readonly IVoiceActivityDetector _vad;
+        private SileroVad? _silero;
+        private SileroStream? _stream;
+        internal event Action<int, AudioData>? BlockReady;
         private readonly StreamingSettings _settings;
 
         // Отслеживание пауз
@@ -89,6 +90,21 @@ namespace LWhisper.UI.WPF.Services
         {
             _vad = vad ?? throw new ArgumentNullException(nameof(vad));
             _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            if (settings.JointFinalEnabled)
+            {
+                try
+                {
+                    _silero = new SileroVad();
+                    _silero.Score(new short[512]); // Проверить граф до открытия микрофона.
+                    Log.Information("Silero VAD: непрерывный финал включён");
+                }
+                catch (Exception ex)
+                {
+                    _silero?.Dispose();
+                    _silero = null;
+                    Log.Warning(ex, "Silero недоступен, используется WebRTC VAD");
+                }
+            }
             
             Log.Information("StreamingAudioRecorder инициализирован с настройками: " +
                 "PauseThreshold={Pause}ms, MinSegment={Min}ms, MaxSegment={Max}ms, AutoStop={AutoStop}",
@@ -100,9 +116,9 @@ namespace LWhisper.UI.WPF.Services
         {
             if (_isRecording) return;
 
+            BeginStream();
             _isRecording = true;
             _isStopping = false;
-            _reviewAudio = CaptureReviewAudio ? new ReviewAudioBuffer(120 * 32000) : null;
             _currentSegmentBuffer = new MemoryStream();
             _lastSpeechTime = DateTime.Now;
             _consecutiveSilenceMs = 0;
@@ -140,7 +156,6 @@ namespace LWhisper.UI.WPF.Services
             // CP1: сырой поток сессии, до VAD и до pre-roll — то, что VAD выбросил, тоже сохраняется.
             // При выключенном LWHISPER_DEBUG_AUDIO это один статический bool-чек, без аллокаций.
             AudioDumpSink.AppendSessionPcm(e.Buffer, 0, e.BytesRecorded);
-            _reviewAudio?.Append(e.Buffer, e.BytesRecorded);
 
             // W0: поднять RecorderReady на первом фрейме (driver реально запустился)
             if (!_recorderReadyRaised)
@@ -153,6 +168,27 @@ namespace LWhisper.UI.WPF.Services
                     try { RecorderReady?.Invoke(); }
                     catch (Exception ex) { Log.Error(ex, "[Recorder] Ошибка в обработчике RecorderReady"); }
                 });
+            }
+
+            if (_stream != null)
+            {
+                lock (_segmentLock)
+                {
+                    if (!_isRecording || _stream == null) return;
+                    try
+                    {
+                        _stream.Feed(e.Buffer.AsSpan(0, e.BytesRecorded));
+                        _totalSilenceSinceLastSpeechMs = _stream.SilenceMs;
+                    }
+                    catch (Exception ex)
+                    {
+                        DisableSilero(ex);
+                        return;
+                    }
+                }
+                if (_settings.AutoStopOnLongPause && _totalSilenceSinceLastSpeechMs >= _settings.AutoStopPauseDurationMs)
+                    AutoStop();
+                return;
             }
 
             // Pre-roll: до hysteresis-триггера накапливаем аудио в кольцевой очереди,
@@ -262,43 +298,7 @@ namespace LWhisper.UI.WPF.Services
 
                 // Проверить автостоп в первую очередь
                 if (isLongPauseForAutoStop)
-                {
-                    // Проверить флаг - возможно уже остановка идет
-                    if (_isStopping)
-                    {
-                        return; // Уже останавливаемся, не нужно повторно
-                    }
-                    
-                    _isStopping = true; // Установить флаг
-                    _isRecording = false; // КРИТИЧНО: Немедленно остановить обработку новых фреймов
-                    
-                    Log.Information("[AutoStop] Обнаружена длинная пауза {TotalPause}мс с момента последней речи, автоматическая остановка записи", 
-                        _totalSilenceSinceLastSpeechMs);
-                    
-                    // КРИТИЧНО: Остановить WaveIn НЕМЕДЛЕННО в текущем потоке
-                    if (_waveIn != null)
-                    {
-                        _waveIn.StopRecording();
-                        _waveIn.DataAvailable -= OnDataAvailable;
-                        Log.Debug("[AutoStop] Микрофон остановлен немедленно");
-                    }
-                    
-                    // Уведомить UI о автостопе СРАЗУ (UI вызовет StopRecordingAsync)
-                    Task.Run(() =>
-                    {
-                        try
-                        {
-                            RecordingAutoStopped?.Invoke();
-                            Log.Debug("[AutoStop] UI уведомлен о автостопе");
-                        }
-                        catch (Exception ex)
-                        {
-                            Log.Error(ex, "[AutoStop] Ошибка при уведомлении UI");
-                        }
-                    });
-                    
-                    return; // Выход, UI сам вызовет StopRecordingAsync для обработки финальных сегментов
-                }
+                    AutoStop();
                 else if (isSignificantPause && segmentDuration >= _settings.MinSegmentDurationMs)
                 {
                     Log.Debug("[Segment] Обнаружена пауза {Pause}мс, завершение сегмента (общая тишина={TotalSilence}мс)", 
@@ -306,6 +306,45 @@ namespace LWhisper.UI.WPF.Services
                     EmitSegment();
                 }
             }
+        }
+
+        private void BeginStream()
+        {
+            if (_silero == null) return;
+            _silero.Reset();
+            // Синхронно регистрируем черновики до передачи диапазона в ProcessBlock.
+            _stream = new SileroStream(_settings, _silero.Score, audio =>
+            {
+                if (_isRecording) SegmentReady?.Invoke(audio);
+                else FinalSegmentReady?.Invoke(audio);
+            }, (count, audio) => BlockReady?.Invoke(count, audio));
+        }
+
+        private void DisableSilero(Exception ex)
+        {
+            Log.Warning(ex, "Ошибка Silero, оставшийся звук передаётся в WebRTC");
+            if (_stream != null) _currentSegmentBuffer?.Write(_stream.Pending);
+            _stream = null;
+            _silero?.Dispose();
+            _silero = null;
+        }
+
+        private void AutoStop()
+        {
+            if (_isStopping) return;
+            _isStopping = true;
+            _isRecording = false;
+            Log.Information("[AutoStop] Длинная пауза {TotalPause}мс, остановка записи", _totalSilenceSinceLastSpeechMs);
+            if (_waveIn != null)
+            {
+                _waveIn.StopRecording();
+                _waveIn.DataAvailable -= OnDataAvailable;
+            }
+            Task.Run(() =>
+            {
+                try { RecordingAutoStopped?.Invoke(); }
+                catch (Exception ex) { Log.Error(ex, "[AutoStop] Ошибка при уведомлении UI"); }
+            });
         }
 
         private double GetSegmentDurationMs()
@@ -392,13 +431,6 @@ namespace LWhisper.UI.WPF.Services
             }
         }
 
-        internal AudioData TakeReviewAudio()
-        {
-            var pcm = Interlocked.Exchange(ref _reviewAudio, null)?.Take() ?? Array.Empty<byte>();
-            return new AudioData { RawData = pcm, SampleRate = _sampleRate, Channels = _channels,
-                BitsPerSample = _bitsPerSample, Duration = TimeSpan.FromSeconds(pcm.Length / 32000d) };
-        }
-
         public async Task<AudioData> StopRecordingAsync()
         {
             if (_waveIn == null || _currentSegmentBuffer == null)
@@ -430,6 +462,12 @@ namespace LWhisper.UI.WPF.Services
             byte[] finalBytes;
             lock (_segmentLock)
             {
+                if (_stream != null)
+                {
+                    try { _stream.Finish(); }
+                    catch (Exception ex) { DisableSilero(ex); }
+                    _stream = null;
+                }
                 finalBytes = (_currentSegmentBuffer != null && _currentSegmentBuffer.Length > 0)
                     ? _currentSegmentBuffer.ToArray()
                     : Array.Empty<byte>();
@@ -552,6 +590,12 @@ namespace LWhisper.UI.WPF.Services
                 _currentSegmentBuffer?.Dispose();
                 _currentSegmentBuffer = null;
 
+                lock (_segmentLock)
+                {
+                    _stream = null;
+                    _silero?.Dispose();
+                    _silero = null;
+                }
                 Log.Debug("StreamingAudioRecorder освобожден");
             }
             catch (Exception ex)

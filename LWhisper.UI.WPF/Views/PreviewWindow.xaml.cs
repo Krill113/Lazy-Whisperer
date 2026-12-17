@@ -11,7 +11,7 @@ namespace LWhisper.UI.WPF.Views
     public partial class PreviewWindow : Window
     {
         private DispatcherTimer? _autoInsertTimer;
-        private int _secondsRemaining;
+        private double _secondsRemaining;
         private bool _userEdited;
         private bool _isFinal;
         private bool _programmaticText;
@@ -41,7 +41,7 @@ namespace LWhisper.UI.WPF.Views
         /// <param name="autoInsertDelaySeconds">Задержка перед автовставкой</param>
         /// <param name="autoInsertEnabled">Состояние чекбокса автовставки</param>
         /// <param name="startTimer">Запустить ли таймер сразу</param>
-        public void ShowWithText(string text, int autoInsertDelaySeconds, bool autoInsertEnabled = true, bool startTimer = true)
+        public void ShowWithText(string text, double autoInsertDelaySeconds, bool autoInsertEnabled = true, bool startTimer = true)
         {
             SetDisplayedText(text);
             _userEdited = false;
@@ -104,7 +104,7 @@ namespace LWhisper.UI.WPF.Views
         {
             _autoInsertTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromSeconds(1)
+                Interval = TimeSpan.FromSeconds(Math.Min(1, _secondsRemaining))
             };
             _autoInsertTimer.Tick += AutoInsertTimer_Tick;
             _autoInsertTimer.Start();
@@ -131,15 +131,15 @@ namespace LWhisper.UI.WPF.Views
                 return;
             }
 
-            _secondsRemaining--;
-
-            if (_secondsRemaining <= 0)
+            if (_secondsRemaining <= 1)
             {
                 StopAutoInsertTimer();
                 PerformInsert();
             }
-            else
+            else if (_autoInsertTimer != null)
             {
+                _secondsRemaining -= 1;
+                _autoInsertTimer.Interval = TimeSpan.FromSeconds(Math.Min(1, _secondsRemaining));
                 UpdateTimerText();
             }
         }

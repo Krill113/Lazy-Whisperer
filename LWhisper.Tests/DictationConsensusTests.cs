@@ -1,4 +1,4 @@
-using LWhisper.Core.Text;
+using LWhisper.DevTools;
 using Xunit;
 namespace LWhisper.Tests;
 public class DictationConsensusTests

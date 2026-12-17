@@ -19,6 +19,8 @@ namespace LWhisper.UI.WPF.Services
         
         private readonly List<Task<RecognitionResult>> _activeTasks = new List<Task<RecognitionResult>>();
         private readonly Dictionary<int, string> _recognizedSegments = new Dictionary<int, string>();
+        private JointFinal? _joint;
+        private Task _draining = Task.CompletedTask;
         private int _segmentCounter = 0;
         private bool _disposed;
 
@@ -259,6 +261,28 @@ namespace LWhisper.UI.WPF.Services
             }
         }
 
+        internal void ProcessBlock(int count, AudioData audio)
+        {
+            if (_disposed || _recognizer is not WhisperSpeechRecognizer whisper) return;
+            lock (_lockObj)
+            {
+                _joint ??= new JointFinal(async (block, token) =>
+                {
+                    if (!await _parallelismLimit.WaitAsync(0, token)) return string.Empty;
+                    try
+                    {
+                        var result = await whisper.RecognizeJointAsync(block, token);
+                        if (!result.Success || string.IsNullOrWhiteSpace(result.Text)) return string.Empty;
+                        var text = SegmentTextFilter.CleanRepeats(result.Text);
+                        return string.IsNullOrWhiteSpace(text) || IsKnownHallucination(text) ||
+                            SegmentTextFilter.GetCompressionRatio(text) >= _compressionRatioThreshold ? string.Empty : text;
+                    }
+                    finally { _parallelismLimit.Release(); }
+                });
+                _joint.Add(_segmentCounter - count + 1, count, audio);
+            }
+        }
+
         /// <summary>
         /// Собрать полный текст из всех распознанных сегментов в порядке
         /// </summary>
@@ -305,6 +329,23 @@ namespace LWhisper.UI.WPF.Services
             }
         }
 
+        /// <summary>Готовый непрерывный блок заменяет черновики. При ошибке или таймауте остаются черновики.</summary>
+        public async Task<string> GetFinalTextAsync()
+        {
+            JointFinal? joint;
+            lock (_lockObj)
+            {
+                joint = _joint;
+            }
+            await WaitAllAsync();
+            if (joint == null) return GetFullText();
+
+            Dictionary<int, string> texts;
+            lock (_lockObj) texts = new(_recognizedSegments);
+            await joint.ApplyAsync(texts);
+            return string.Join(" ", texts.OrderBy(kv => kv.Key).Select(kv => kv.Value.Trim()));
+        }
+
         /// <summary>
         /// Очистить состояние для новой записи
         /// </summary>
@@ -312,6 +353,12 @@ namespace LWhisper.UI.WPF.Services
         {
             lock (_lockObj)
             {
+                if (_joint != null)
+                {
+                    _draining = _draining.IsCompleted ? _joint.Completion : Task.WhenAll(_draining, _joint.Completion);
+                    _joint.Dispose();
+                    _joint = null;
+                }
                 _activeTasks.Clear();
                 _recognizedSegments.Clear();
                 _segmentCounter = 0;
@@ -397,13 +444,15 @@ namespace LWhisper.UI.WPF.Services
                 
                 // Отменить все активные задачи
                 _cancellationTokenSource.Cancel();
+                _joint?.Dispose();
 
                 // Дать время на корректную остановку
                 Task.Run(async () =>
                 {
                     try
                     {
-                        await Task.WhenAny(WaitAllAsync(), Task.Delay(5000));
+                        var all = Task.WhenAll(WaitAllAsync(), _draining, _joint?.Completion ?? Task.CompletedTask);
+                        await Task.WhenAny(all, Task.Delay(5000));
                     }
                     catch { }
                 }).Wait(6000);

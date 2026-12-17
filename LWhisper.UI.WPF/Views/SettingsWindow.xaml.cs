@@ -292,7 +292,6 @@ namespace LWhisper.UI.WPF.Views
             HotkeyTextBox.Text = Settings.HotkeyBinding ?? "Ctrl+Shift+Space";
             AutoInsertDelayTextBox.Text = Settings.AutoInsertDelaySeconds.ToString();
             AutoInsertEnabledCheckBox.IsChecked = Settings.AutoInsertEnabled;
-            DictationReviewCheckBox.IsChecked = Settings.DictationReviewEnabled;
             AutoUpdateCheckBox.IsChecked = Settings.AutoUpdateCheckEnabled;
 
             if (UpdateService.IsDevBuild)
@@ -307,12 +306,13 @@ namespace LWhisper.UI.WPF.Views
 
             // Загрузить настройки потокового режима
             StreamingEnabledCheckBox.IsChecked = Settings.Streaming?.Enabled ?? true;
+            JointFinalCheckBox.IsChecked = Settings.Streaming?.JointFinalEnabled == true;
             PauseThresholdTextBox.Text = (Settings.Streaming?.PauseThresholdMs ?? new StreamingSettings().PauseThresholdMs).ToString();
             AutoStopCheckBox.IsChecked = Settings.Streaming?.AutoStopOnLongPause ?? false;
             AutoStopPauseTextBox.Text = Settings.Streaming?.AutoStopPauseDurationMs.ToString() ?? "3000";
 
             // Загрузить настройки VAD
-            VadAggressivenessSlider.Value = Settings.Streaming?.VadAggressiveness ?? 2;
+            VadAggressivenessSlider.Value = Settings.Streaming?.VadAggressiveness ?? new StreamingSettings().VadAggressiveness;
             PostSpeechPaddingSlider.Value = Settings.Streaming?.PostSpeechPaddingMs ?? 400;
             UseBeamSearchCheckBox.IsChecked = Settings.Streaming?.UseBeamSearch ?? false;
             GpuCheckboxShown = GpuPolicy.CheckboxShown(Settings.UseGpu, _gpuDisabledByGuard);
@@ -611,8 +611,21 @@ namespace LWhisper.UI.WPF.Views
             }
         }
 
+        internal static bool TryParseDelay(string text, out double seconds) =>
+            double.TryParse(text.Trim().Replace(',', '.'), System.Globalization.NumberStyles.AllowDecimalPoint,
+                System.Globalization.CultureInfo.InvariantCulture, out seconds)
+            && seconds >= 0 && seconds <= int.MaxValue;
+
         private void SaveButton_Click(object sender, RoutedEventArgs e)
         {
+            if (!TryParseDelay(AutoInsertDelayTextBox.Text, out var delay))
+            {
+                MessageBox.Show("Укажите задержку в секундах, например 0,5 или 1. Ноль отключает таймер.",
+                    "LWhisper", MessageBoxButton.OK, MessageBoxImage.Warning);
+                AutoInsertDelayTextBox.Focus();
+                return;
+            }
+
             var directory = LocalDictationsDirectoryTextBox.Text.Trim();
             bool directoryChanged = UpdateService.IsDevBuild && LocalDictationsDirectoryTextBox.Text != _localDictationsDirectoryShown;
             if (directoryChanged && directory.Length > 0 && !EnginePaths.IsLocalDictationsDirectory(directory))
@@ -641,13 +654,9 @@ namespace LWhisper.UI.WPF.Views
 
             Settings.HotkeyBinding = HotkeyTextBox.Text;
 
-            if (int.TryParse(AutoInsertDelayTextBox.Text, out int delay))
-            {
-                Settings.AutoInsertDelaySeconds = Math.Max(0, delay);
-            }
+            Settings.AutoInsertDelaySeconds = delay;
 
             Settings.AutoInsertEnabled = AutoInsertEnabledCheckBox.IsChecked == true;
-            Settings.DictationReviewEnabled = DictationReviewCheckBox.IsChecked == true;
             Settings.AutoUpdateCheckEnabled = AutoUpdateCheckBox.IsChecked == true;
 
             Settings.SelectedAudioDevice = AudioDeviceComboBox.SelectedItem as string;
@@ -673,6 +682,7 @@ namespace LWhisper.UI.WPF.Views
             }
 
             Settings.Streaming.Enabled = StreamingEnabledCheckBox.IsChecked == true;
+            Settings.Streaming.JointFinalEnabled = JointFinalCheckBox.IsChecked == true;
 
             if (int.TryParse(PauseThresholdTextBox.Text, out int pauseThreshold))
             {

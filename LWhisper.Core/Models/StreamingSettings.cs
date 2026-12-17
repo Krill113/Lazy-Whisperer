@@ -9,13 +9,13 @@ namespace LWhisper.Core.Models
         /// Включить потоковую обработку с определением пауз
         /// ВАЖНО: Рекомендуется включать только с реальным Whisper, не с Mock!
         /// </summary>
-        public bool Enabled { get; set; } = false;  // ← Выключено по умолчанию!
+        public bool Enabled { get; set; } = true;
 
         /// <summary>
         /// Длительность паузы для завершения сегмента (миллисекунды)
-        /// По умолчанию 800мс: короткая пауза завершает фразу без лишнего ожидания.
+        /// Пауза отделяет фразы черновика, но не обязательно предложения в итоговом тексте.
         /// </summary>
-        public int PauseThresholdMs { get; set; } = 800;
+        public int PauseThresholdMs { get; set; } = 600;
 
         /// <summary>
         /// Минимальная длительность сегмента для отправки на распознавание (миллисекунды)
@@ -48,7 +48,7 @@ namespace LWhisper.Core.Models
         /// <summary>
         /// Агрессивность VAD-фильтрации (0-3). 0=Мягкий, 1=Норма, 2=Строгий, 3=Максимум
         /// </summary>
-        public int VadAggressiveness { get; set; } = 2;
+        public int VadAggressiveness { get; set; } = 1;
 
         /// <summary>
         /// Задержка после окончания речи перед отсечкой сегмента (мс).
@@ -62,11 +62,14 @@ namespace LWhisper.Core.Models
         /// </summary>
         public bool UseBeamSearch { get; set; } = false;
 
+        /// <summary>Определять границы речи через Silero и распознавать непрерывные блоки для вставки.</summary>
+        public bool JointFinalEnabled { get; set; } = true;
+
         /// <summary>
         /// Длительность кольцевого pre-roll буфера (мс). Аудио до VAD-триггера, прицепляется
         /// к началу сегмента — лечит потерю первого слова.
         /// </summary>
-        public int PreRollBufferMs { get; set; } = 500;
+        public int PreRollBufferMs { get; set; } = 400;
 
         /// <summary>
         /// Hysteresis: сколько подряд speech-фреймов (по 30 мс) нужно для триггера начала речи.

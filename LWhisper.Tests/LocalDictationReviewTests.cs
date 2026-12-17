@@ -1,5 +1,5 @@
 using LWhisper.Core.Models;
-using LWhisper.UI.WPF.Services;
+using LWhisper.DevTools;
 using Xunit;
 
 namespace LWhisper.Tests;
@@ -7,13 +7,12 @@ namespace LWhisper.Tests;
 public class LocalDictationReviewTests
 {
     [Fact]
-    public void ReviewIsOptInForLegacySettingsAndChoicePersists()
+    public void LegacyReviewFlagIsIgnoredAndNotSavedAgain()
     {
-        var settings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!;
-        Assert.False(settings.DictationReviewEnabled);
-        settings.DictationReviewEnabled = true;
-        var json = System.Text.Json.JsonSerializer.Serialize(settings);
-        Assert.True(System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json)!.DictationReviewEnabled);
+        const string legacy = """{"DictationReviewEnabled":true,"AutoInsertDelaySeconds":1}""";
+        var settings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(legacy)!;
+        Assert.Equal(1, settings.AutoInsertDelaySeconds);
+        Assert.DoesNotContain("DictationReviewEnabled", System.Text.Json.JsonSerializer.Serialize(settings));
     }
 
     [Fact]

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 
-namespace LWhisper.Core.Text
+namespace LWhisper.DevTools
 {
 
 /// <summary>Точечные поправки к исходной диктовке по двум чтениям того же звука.</summary>

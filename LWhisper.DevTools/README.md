@@ -71,6 +71,10 @@ LWhisper.DevTools.exe <command> [options]
 
 `0` — успех, `1` — ошибка аргументов/входа, `2` — превышен `--max-runs`, `3` — модель не найдена / движок не поднялся.
 
+## Двухмодельная перепроверка (только для тестов)
+
+Старая перепроверка Turbo + Parakeet доступна через `LocalDictationReview` в тестовом стенде, а не через виджет или MCP. Для проверки обеих моделей задайте `LWHISPER_REVIEW_SMOKE_WAV` на время запуска `dotnet test LWhisper.Tests --filter FullyQualifiedName~RealAudioSmokeWhenExplicitlyEnabled` (локальный WAV, 16 кГц, моно, PCM16, до 120 с). Без переменной тест не запускает движки. Нужны Windows x64, Vulkan из сборки тестов, `ggml-large-v3-turbo.bin`, Node.js и локальные Parakeet v3 Q8_0 и transcribe-cpp из Orca. Лимит ожидания стенда — 2 минуты. Обычные команды DevTools остаются CPU-only.
+
 ## Примеры
 
 ```powershell

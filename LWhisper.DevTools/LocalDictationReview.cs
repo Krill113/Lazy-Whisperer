@@ -2,11 +2,14 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using LWhisper.Core.Models;
-using LWhisper.Core.Text;
-using LWhisper.SpeechEngine;
+using LWhisper.SpeechEngine.Diagnostics;
 using Serilog;
+using Whisper.net;
+using Whisper.net.Ggml;
+using Whisper.net.LibraryLoader;
+using Whisper.net.Logger;
 
-namespace LWhisper.UI.WPF.Services;
+namespace LWhisper.DevTools;
 
 /// <summary>Необязательная локальная перепроверка без сохранения записи.</summary>
 public sealed class LocalDictationReview
@@ -19,7 +22,7 @@ public sealed class LocalDictationReview
     private readonly string _package = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "orca", "resources", "node_modules", "transcribe-cpp", "dist", "index.js");
     private readonly string _script = Path.Combine(AppContext.BaseDirectory, "local-dictation-parakeet.mjs");
     private readonly string _node = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
-    private readonly string _executable = Path.Combine(AppContext.BaseDirectory, "LWhisper.UI.WPF.exe");
+    private readonly string _executable = Path.Combine(AppContext.BaseDirectory, "LWhisper.DevTools.exe");
 
     /// <summary>Только быстрая проверка файлов; успешность запуска и GPU не гарантируются.</summary>
     public bool IsAvailable => File.Exists(_turbo) && File.Exists(_model) && File.Exists(_package)
@@ -36,7 +39,8 @@ public sealed class LocalDictationReview
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            deadline.CancelAfter(TimeSpan.FromSeconds(12));
+            // Стенд ждёт и холодную загрузку моделей, а не ограничивает задержку вставки.
+            deadline.CancelAfter(TimeSpan.FromMinutes(2));
             var turbo = await RunAsync(_executable, new[] { "--review-turbo", _turbo }, audio.RawData, deadline.Token).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(turbo)) { Log.Warning("Локальная перепроверка: {Stage} не вернул результат", stage); return baseline; }
             stage = "Parakeet";
@@ -110,10 +114,18 @@ public sealed class LocalDictationReview
             var bytes = input.ToArray();
             var pcm = new float[bytes.Length / 2];
             for (var i = 0; i < pcm.Length; i++) pcm[i] = BitConverter.ToInt16(bytes, i * 2) / 32768f;
-            using var recognizer = new WhisperSpeechRecognizer(model, "ru", false, new StreamingSettings { UseBeamSearch = true }, null, 3);
-            await recognizer.InitializeAsync().ConfigureAwait(false);
-            if (!recognizer.IsUsingGpu || !(recognizer.GpuDetection?.ModelBackend?.StartsWith("Vulkan", StringComparison.OrdinalIgnoreCase) ?? false)) return 1;
-            using var processor = recognizer.CreateFullSessionReviewProcessor();
+            // Отдельный тестовый процесс: не меняем CPU-режим обычных команд DevTools.
+            var messages = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            using var subscription = LogProvider.AddLogger((_, message) =>
+            {
+                if (message != null) messages.Enqueue(message.TrimEnd());
+            });
+            using var factory = WhisperFactory.FromPath(model, new WhisperFactoryOptions { UseGpu = true, UseFlashAttention = false });
+            var detection = GpuBackendDetector.Detect(messages, RuntimeOptions.LoadedLibrary?.ToString());
+            if (detection.Usage != GpuUsage.Gpu || detection.ModelBackend?.StartsWith("Vulkan", StringComparison.OrdinalIgnoreCase) != true) return 1;
+            var builder = factory.CreateBuilder().WithLanguage("ru").WithNoContext().WithThreads(8);
+            ((BeamSearchSamplingStrategyBuilder)builder.WithBeamSearchSamplingStrategy()).WithBeamSize(5);
+            using var processor = builder.Build();
             var parts = new List<string>();
             await foreach (var segment in processor.ProcessAsync(pcm))
                 if (!string.IsNullOrWhiteSpace(segment.Text)) parts.Add(segment.Text.Trim());
